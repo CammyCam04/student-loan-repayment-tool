@@ -1,0 +1,17 @@
+# Student Loan Debt Avalanche Profile (TXT Format)
+# Lines starting with # are comments. Config uses KEY=VALUE.
+MONTHLY_BUDGET=850.00
+START_MONTH=2026-12
+GRADUATION_MONTH=2027-05
+GRACE_PERIOD_MONTHS=6
+POST_GRACE_DEFERMENT_MONTHS=0
+CAPITALIZE_AT_REPAYMENT=false
+INTEREST_ACCRUAL_MODE=daily
+AUTOPAY_ENABLED=false
+
+# Loans: name | loan_type (subsidized/unsubsidized) | principal | apr | minimum_payment | accrued_interest | status_mode | custom_deferment_months
+Direct Subsidized (Year 1) | subsidized | 3500.00 | 4.990 | 38.00 | 0.00 | auto | 0
+Direct Unsubsidized (Year 1) | unsubsidized | 2000.00 | 6.530 | 25.00 | 240.00 | auto | 0
+Direct Subsidized (Year 2) | subsidized | 4500.00 | 5.500 | 49.00 | 0.00 | auto | 0
+Direct Unsubsidized (Year 2) | unsubsidized | 6500.00 | 7.050 | 76.00 | 510.00 | auto | 0
+Private / PLUS Loan | unsubsidized | 8200.00 | 8.250 | 105.00 | 320.00 | repayment | 0

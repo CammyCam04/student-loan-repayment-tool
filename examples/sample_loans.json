@@ -1,0 +1,70 @@
+{
+  "config": {
+    "monthly_budget": 850.0,
+    "start_month": "2026-12",
+    "graduation_month": "2027-05",
+    "grace_period_months": 6,
+    "post_grace_deferment_months": 0,
+    "capitalize_at_repayment": false,
+    "interest_accrual_mode": "daily",
+    "autopay_enabled": false,
+    "max_months": 600
+  },
+  "loans": [
+    {
+      "id": "loan-sub-y1",
+      "name": "Direct Subsidized (Year 1)",
+      "loan_type": "subsidized",
+      "principal": 3500.0,
+      "accrued_interest": 0.0,
+      "apr": 4.99,
+      "minimum_payment": 38.0,
+      "status_mode": "auto",
+      "custom_deferment_months": 0
+    },
+    {
+      "id": "loan-unsub-y1",
+      "name": "Direct Unsubsidized (Year 1)",
+      "loan_type": "unsubsidized",
+      "principal": 2000.0,
+      "accrued_interest": 240.0,
+      "apr": 6.53,
+      "minimum_payment": 25.0,
+      "status_mode": "auto",
+      "custom_deferment_months": 0
+    },
+    {
+      "id": "loan-sub-y2",
+      "name": "Direct Subsidized (Year 2)",
+      "loan_type": "subsidized",
+      "principal": 4500.0,
+      "accrued_interest": 0.0,
+      "apr": 5.5,
+      "minimum_payment": 49.0,
+      "status_mode": "auto",
+      "custom_deferment_months": 0
+    },
+    {
+      "id": "loan-unsub-y2",
+      "name": "Direct Unsubsidized (Year 2)",
+      "loan_type": "unsubsidized",
+      "principal": 6500.0,
+      "accrued_interest": 510.0,
+      "apr": 7.05,
+      "minimum_payment": 76.0,
+      "status_mode": "auto",
+      "custom_deferment_months": 0
+    },
+    {
+      "id": "loan-grad-plus",
+      "name": "Private / PLUS Loan",
+      "loan_type": "unsubsidized",
+      "principal": 8200.0,
+      "accrued_interest": 320.0,
+      "apr": 8.25,
+      "minimum_payment": 105.0,
+      "status_mode": "repayment",
+      "custom_deferment_months": 0
+    }
+  ]
+}

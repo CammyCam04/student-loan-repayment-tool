@@ -1,0 +1,34 @@
+# Python environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# PyInstaller build artifacts & compiled executables
+build/
+dist/
+*.exe
+*.manifest
+
+# Frontend dependencies & build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+*.local
+
+# Default exported personal loan files & local reports
+student_loans_profile.json
+student_loans_profile.txt
+debt_avalanche_repayment_plan.txt
+.student_loan_avalanche/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
