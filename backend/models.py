@@ -10,6 +10,8 @@ LoanType = Literal["subsidized", "unsubsidized"]
 StatusMode = Literal["auto", "repayment", "in_school", "grace", "deferment"]
 EffectiveStatus = Literal["in_school", "grace", "deferment", "repayment", "paid_off"]
 InterestAccrualMode = Literal["monthly", "daily"]
+PaymentRecordMode = Literal["suggested", "custom_total", "custom_per_loan"]
+PaymentStatus = Literal["planned", "paid_suggested", "paid_custom"]
 
 
 class LoanInput(BaseModel):
@@ -100,11 +102,33 @@ class PlanConfig(BaseModel):
     )
 
 
+class MonthPaymentRecord(BaseModel):
+    """User-confirmed payment entry for a specific simulation month (YYYY-MM)."""
+
+    mode: PaymentRecordMode = Field(
+        default="suggested",
+        description="suggested (frozen recommended split), custom_total (auto-split total), or custom_per_loan",
+    )
+    total_paid: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Total dollars paid in this month when mode is custom_total (or summary total)",
+    )
+    loan_payments: dict[str, float] = Field(
+        default_factory=dict,
+        description="Exact dollars paid per loan_id for suggested or custom_per_loan modes",
+    )
+
+
 class LoanProfile(BaseModel):
-    """Serializable profile containing plan configuration and loans."""
+    """Serializable profile containing plan configuration, loans, and recorded payments."""
 
     config: PlanConfig
     loans: list[LoanInput]
+    payment_records: dict[str, MonthPaymentRecord] = Field(
+        default_factory=dict,
+        description="Optional per-month (YYYY-MM) confirmed or custom actual payment records",
+    )
 
 
 class LoanMonthDetail(BaseModel):
@@ -157,6 +181,7 @@ class MonthSnapshot(BaseModel):
     budget_shortfall: float
     active_target_loan_id: str | None = None
     active_target_loan_name: str | None = None
+    payment_status: PaymentStatus = "planned"
     loans: list[LoanMonthDetail]
 
 
@@ -216,12 +241,16 @@ class KpiSummary(BaseModel):
     year1_ending_daily_interest: float = 0.0
     first_avalanche_target_name: str | None
     first_avalanche_target_apr: float | None
+    confirmed_months_count: int = 0
+    remaining_debt_after_confirmed: float | None = None
 
 
 class YearlyPlanSummary(BaseModel):
-    """Annual summary grouping monthly repayment snapshots by calendar year."""
+    """Annual summary grouping monthly repayment snapshots into 12-month plan years."""
 
     year: int
+    start_month: str = ""
+    end_month: str = ""
     months_in_year: int
     starting_balance: float
     ending_balance: float

@@ -10,7 +10,7 @@ from backend.io_handlers import (
     import_profile_txt,
 )
 from backend.loan_engine import determine_loan_status, simulate_repayment
-from backend.models import LoanInput, LoanProfile, PlanConfig
+from backend.models import LoanInput, LoanProfile, MonthPaymentRecord, PlanConfig
 
 
 def test_graduation_and_grace_period_status_transitions() -> None:
@@ -382,3 +382,104 @@ def test_autopay_temporary_and_standard_relief_and_json_config_roundtrip() -> No
     # 2028-07 reverts to 0.25% off -> 6.75% effective APR
     assert by_month["2028-07"].autopay_discount_apr == 0.25
     assert by_month["2028-07"].effective_apr == 6.75
+
+
+def test_payment_records_recalculate_kpis_and_roundtrip() -> None:
+    """Confirming suggested or custom monthly payments updates balances, payoff date, and KPIs."""
+    loans = [
+        LoanInput(
+            id="l_low",
+            name="Low APR",
+            loan_type="unsubsidized",
+            principal=3000.0,
+            apr=4.0,
+            minimum_payment=50.0,
+            status_mode="repayment",
+        ),
+        LoanInput(
+            id="l_high",
+            name="High APR",
+            loan_type="unsubsidized",
+            principal=4000.0,
+            apr=9.0,
+            minimum_payment=60.0,
+            status_mode="repayment",
+        ),
+    ]
+    config = PlanConfig(monthly_budget=400.0, start_month="2026-12")
+    base_res = simulate_repayment(loans, config)
+    assert base_res.kpis.confirmed_months_count == 0
+    assert base_res.kpis.remaining_debt_after_confirmed is None
+
+    # Record a large custom total payment in Month 1 ($2,500) and custom per-loan in Month 2
+    records = {
+        "2026-12": MonthPaymentRecord(mode="custom_total", total_paid=2500.0),
+        "2027-01": MonthPaymentRecord(
+            mode="custom_per_loan",
+            total_paid=200.0,
+            loan_payments={"l_low": 50.0, "l_high": 150.0},
+        ),
+    }
+    custom_res = simulate_repayment(loans, config, records)
+    assert custom_res.avalanche_schedule[0].payment_status == "paid_custom"
+    assert custom_res.avalanche_schedule[0].total_payment == 2500.0
+    assert custom_res.avalanche_schedule[1].payment_status == "paid_custom"
+    assert custom_res.avalanche_schedule[1].total_payment == 200.0
+    assert custom_res.avalanche_schedule[2].payment_status == "planned"
+    assert custom_res.kpis.confirmed_months_count == 2
+    assert custom_res.kpis.remaining_debt_after_confirmed == custom_res.avalanche_schedule[1].total_ending_balance
+    assert custom_res.kpis.avalanche_months_to_payoff < base_res.kpis.avalanche_months_to_payoff
+    assert custom_res.kpis.avalanche_total_interest_paid < base_res.kpis.avalanche_total_interest_paid
+    assert custom_res.kpis.interest_saved > base_res.kpis.interest_saved
+
+    # Verify suggested mode freezes exact per-loan payments even if future monthly_budget changes
+    first_snap = base_res.avalanche_schedule[0]
+    frozen_splits = {ld.loan_id: ld.recommended_payment for ld in first_snap.loans}
+    suggested_record = {
+        "2026-12": MonthPaymentRecord(
+            mode="suggested",
+            total_paid=first_snap.total_payment,
+            loan_payments=frozen_splits,
+        )
+    }
+    higher_budget_cfg = config.model_copy(update={"monthly_budget": 1000.0})
+    frozen_res = simulate_repayment(loans, higher_budget_cfg, suggested_record)
+    assert frozen_res.avalanche_schedule[0].payment_status == "paid_suggested"
+    assert frozen_res.avalanche_schedule[0].total_payment == 400.0
+    assert frozen_res.avalanche_schedule[1].total_payment == 1000.0
+
+    # Roundtrip payment_records through JSON and TXT
+    profile = LoanProfile(config=config, loans=loans, payment_records=records)
+    restored_json = import_profile_json(export_profile_json(profile))
+    assert restored_json.payment_records["2026-12"].total_paid == 2500.0
+    assert restored_json.payment_records["2027-01"].loan_payments["l_high"] == 150.0
+
+    txt_out = export_profile_txt(profile)
+    restored_txt = import_profile_txt(txt_out)
+    assert restored_txt.payment_records["2026-12"].mode == "custom_total"
+    assert restored_txt.payment_records["2026-12"].total_paid == 2500.0
+    assert restored_txt.payment_records["2027-01"].loan_payments["l_high"] == 150.0
+
+
+def test_yearly_plans_group_by_12_month_plan_years_from_start() -> None:
+    """Visual yearly plan groups rolling 12-month periods from start_month, not Jan-Dec calendar stubs."""
+    loan = LoanInput(
+        id="y1",
+        name="Loan",
+        loan_type="unsubsidized",
+        principal=5000.0,
+        apr=6.0,
+        minimum_payment=100.0,
+        status_mode="repayment",
+    )
+    config = PlanConfig(monthly_budget=300.0, start_month="2026-12")
+    res = simulate_repayment([loan], config)
+
+    assert len(res.yearly_plans) >= 2
+    yr1 = res.yearly_plans[0]
+    assert yr1.year == 1
+    assert yr1.months_in_year == 12
+    assert yr1.start_month == "2026-12"
+    assert yr1.end_month == "2027-11"
+    assert res.yearly_plans[1].year == 2
+    assert res.yearly_plans[1].start_month == "2027-12"

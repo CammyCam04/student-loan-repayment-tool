@@ -2,6 +2,14 @@ export type LoanType = "subsidized" | "unsubsidized";
 export type StatusMode = "auto" | "repayment" | "in_school" | "grace" | "deferment";
 export type EffectiveStatus = "in_school" | "grace" | "deferment" | "repayment" | "paid_off";
 export type InterestAccrualMode = "monthly" | "daily";
+export type PaymentRecordMode = "suggested" | "custom_total" | "custom_per_loan";
+export type PaymentStatus = "planned" | "paid_suggested" | "paid_custom";
+
+export interface MonthPaymentRecord {
+  mode: PaymentRecordMode;
+  total_paid?: number | null;
+  loan_payments: Record<string, number>;
+}
 
 export interface LoanInput {
   id: string;
@@ -33,6 +41,7 @@ export interface PlanConfig {
 export interface LoanProfile {
   config: PlanConfig;
   loans: LoanInput[];
+  payment_records?: Record<string, MonthPaymentRecord>;
 }
 
 export interface LoanMonthDetail {
@@ -81,6 +90,7 @@ export interface MonthSnapshot {
   budget_shortfall: number;
   active_target_loan_id: string | null;
   active_target_loan_name: string | null;
+  payment_status?: PaymentStatus;
   loans: LoanMonthDetail[];
 }
 
@@ -130,10 +140,14 @@ export interface KpiSummary {
   year1_ending_daily_interest: number;
   first_avalanche_target_name: string | null;
   first_avalanche_target_apr: number | null;
+  confirmed_months_count?: number;
+  remaining_debt_after_confirmed?: number | null;
 }
 
 export interface YearlyPlanSummary {
   year: number;
+  start_month?: string;
+  end_month?: string;
   months_in_year: number;
   starting_balance: number;
   ending_balance: number;

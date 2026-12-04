@@ -45,12 +45,15 @@ Double-click **`StudentLoanAvalanche.exe`** in the project folder to launch the 
 ### 4. Inspect Your Repayment Plan (Main Dashboard)
 - **KPI Cards:** View your Debt-Free Date, Total Interest Saved vs. Minimum-Only, Current Avalanche Target loan, Daily Interest trajectory (`today → 12 months`), Required Minimums (Now / Peak), and Subsidized Interest Covered.
 - **Graphs & Payoff Roadmap Tab:**
-  - *Remaining Balance Trajectory:* Compare Debt Avalanche vs. Minimum-Only using zoom presets (`Avalanche Payoff`, `2 Years`, `5 Years`, `Full Min-Only`) or the draggable range slider under the chart.
-  - *12-Month Payment Allocation:* Stacked bar chart of exact dollars routed to each loan over the next 12 months.
-  - *Principal vs. Interest Breakdown:* Monthly split between principal reduction and interest charges.
+  - *Remaining Balance Trajectory:* Compare Debt Avalanche vs. Minimum-Only using zoom presets (`Avalanche Payoff`, `2 Years`, `5 Years`, `Full Min-Only`) or the custom dual-handle range slider below the chart.
+  - *12-Month Payment Allocation:* Stacked bar chart of exact dollars routed to each loan, defaulting to the closest 12-month range, with centered `<` / `>` arrows and a year-grouped dropdown menu above the chart to inspect any 12-month window.
+  - *Principal vs. Interest Breakdown (24 Mos):* Monthly split between principal reduction and interest charges, with a centered 2-year (24-month) range selector (`<` / `>` arrows and year-grouped menu) above the chart.
   - *Total Daily Interest Accrual Over Time:* Shows daily interest charges dropping as principal shrinks.
-- **Visual Yearly Plan Tab:** Pick any calendar year to see month-by-month visual cards with status badges, stacked allocation bars, exact dollar splits, and loans paid off that year.
-- **Full Amortization Table Tab:** Automatically drops off months that have already passed as calendar time moves forward (e.g., Dec 2026 drops off once January 2027 begins, with an optional **Show past** toggle if historical months exist). Expand any month (or click **Expand All Months**) to inspect every loan's starting balance, daily rate, interest accrued, minimum due, extra avalanche payment, and ending balance.
+- **Visual Yearly Plan Tab:** Pick any 12-month plan year relative to your plan start (e.g., `Yr 1 · Dec 2026 – Nov 2027`) to see month-by-month visual cards with status badges, stacked allocation bars, exact dollar splits, and loans paid off that year.
+- **Full Amortization Table Tab:**
+  - Click **I Paid as Suggested** to confirm a month using its recommended Debt Avalanche split, or click **Edit** to enter either a custom total amount paid or exact per-loan payments—all subsequent balances, KPIs, and your Debt-Free Date recalculate automatically.
+  - Past months only drop out of the default table view once the month has passed **and** it has been marked as paid (use **Show past paid** to view or edit historical paid months). Unconfirmed past months remain visible with an **Unconfirmed** badge until recorded.
+  - Expand any month (or click **Expand All Months**) to inspect every loan's starting balance, daily rate, interest accrued, minimum due, extra avalanche payment, and ending balance.
 
 ---
 
@@ -93,3 +96,65 @@ Double-click **`StudentLoanAvalanche.exe`** in the project folder to launch the 
 | **Extra Avalanche** | Surplus budget (`Monthly Budget − Total Required Minimums`) directed to the highest effective-APR loan (`★`). |
 | **Subsidized Covered** | Interest prevented/covered by the federal government while a subsidized loan is in school, grace, or deferment. |
 | **Interest Saved / Months Saved** | Total dollars of interest and months of payments saved by using your Debt Avalanche budget instead of paying only required minimums. |
+
+---
+
+## Compiling to a Standalone Windows `.exe`
+
+Follow these steps to build `dist\StudentLoanAvalanche.exe` from source. The executable bundles the compiled React frontend (`frontend/dist/`), FastAPI/Uvicorn backend (`backend/`), and `pywebview` desktop window (`main.py`) into a single windowed binary (`console=False`).
+
+### Prerequisites
+- **Windows 10 or Windows 11 (64-bit)** with **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11 and most Windows 10 systems).
+- **Python 3.12+** (`python --version`)
+- **Node.js 20+** and **npm** (`node --version`, `npm.cmd --version`)
+
+*(If PowerShell blocks `npm` or `.ps1` activation scripts, use `npm.cmd` and invoke `.venv\Scripts\python.exe` directly, or run `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`.)*
+
+### Step 1: Build the React + TypeScript Frontend
+PyInstaller embeds `frontend/dist/` directly into the executable, so always rebuild the frontend after any UI changes:
+
+```powershell
+cd frontend
+npm.cmd install
+npm.cmd run build
+cd ..
+```
+
+### Step 2: Create/Update the Python Virtual Environment
+Install the Python and PyInstaller dependencies listed in `requirements.txt`:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### Step 3: Run the Test Suite
+Verify that the backend simulation engine, API endpoints, and `frontend/dist/` serving all pass:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+### Step 4: Package the `.exe` with PyInstaller
+Run PyInstaller with `StudentLoanAvalanche.spec` (which includes `frontend/dist`, hidden imports for `uvicorn` and `webview`, and windowed mode):
+
+```powershell
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean StudentLoanAvalanche.spec
+```
+
+The standalone executable will be generated at:
+
+```text
+dist\StudentLoanAvalanche.exe
+```
+
+You can launch it directly with `.\dist\StudentLoanAvalanche.exe` (or copy it to the project root).
+
+### Automated CI/CD Builds
+The included `.github/workflows/cicd.yml` workflow also runs `npm ci && npm run build`, `pytest -v`, and `pyinstaller --noconfirm --clean StudentLoanAvalanche.spec` on Windows runners when pushing `v*` tags or dispatching the workflow manually via GitHub Actions.
+
+### Troubleshooting
+- **`Built React frontend not found at ...\frontend\dist`**: Run `npm.cmd run build` inside `frontend/` before running PyInstaller.
+- **UI updates missing in `.exe`**: Re-run `npm.cmd run build` inside `frontend/` and include `--clean` when running PyInstaller.
+- **Development launch without compiling**: After building `frontend/dist/`, run `.\.venv\Scripts\python.exe main.py`.

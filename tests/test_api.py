@@ -33,6 +33,24 @@ def test_sample_simulate_and_export_endpoints() -> None:
     assert sim["kpis"]["avalanche_paid_off"] is True
     assert len(sim["yearly_plans"]) >= 1
 
+    # Simulate with a custom payment record via API
+    profile_with_payment = {
+        **profile,
+        "payment_records": {
+            sim["avalanche_schedule"][0]["month"]: {
+                "mode": "custom_total",
+                "total_paid": 2000.0,
+                "loan_payments": {},
+            }
+        },
+    }
+    sim_custom = client.post("/api/simulate", json=profile_with_payment)
+    assert sim_custom.status_code == 200
+    sim_c = sim_custom.json()
+    assert sim_c["kpis"]["confirmed_months_count"] == 1
+    assert sim_c["avalanche_schedule"][0]["payment_status"] == "paid_custom"
+    assert sim_c["avalanche_schedule"][0]["total_payment"] == 2000.0
+
     txt_export = client.post("/api/export/profile-txt", json=profile)
     assert txt_export.status_code == 200
     txt_content = txt_export.json()["content"]

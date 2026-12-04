@@ -38,6 +38,12 @@ export const KpiDashboard: React.FC<KpiDashboardProps> = ({ kpis }) => {
                   · {kpis.months_saved} mos faster than min-only
                 </span>
               )}
+              {(kpis.confirmed_months_count ?? 0) > 0 && (
+                <div style={{ marginTop: 2, color: "#2563eb", fontWeight: 600 }}>
+                  Includes {kpis.confirmed_months_count} recorded{" "}
+                  {kpis.confirmed_months_count === 1 ? "month" : "months"}
+                </div>
+              )}
             </>
           ) : (
             "Increase monthly budget to reach full payoff"
@@ -100,6 +106,12 @@ export const KpiDashboard: React.FC<KpiDashboardProps> = ({ kpis }) => {
             Daily Interest: {formatCurrency(kpis.current_total_daily_interest)}/day →{" "}
             {formatCurrency(kpis.year1_ending_daily_interest)}/day (12m)
           </div>
+          {kpis.remaining_debt_after_confirmed !== undefined &&
+            kpis.remaining_debt_after_confirmed !== null && (
+              <div style={{ marginTop: 2, color: "#059669", fontWeight: 700 }}>
+                Remaining after paid: {formatCurrency(kpis.remaining_debt_after_confirmed)}
+              </div>
+            )}
         </div>
       </div>
 
