@@ -34,6 +34,7 @@ import { ScheduleTable } from "./components/ScheduleTable";
 import type {
   LoanInput,
   LoanProfile,
+  MonthPaymentRecord,
   PlanConfig,
   SimulationResult,
   ThemeMode,
@@ -64,6 +65,7 @@ const DEFAULT_PROFILE: LoanProfile = {
     autopay_enabled: false,
   },
   loans: [],
+  payment_records: {},
 };
 
 export function App() {
@@ -263,6 +265,30 @@ export function App() {
     }));
   };
 
+  const recordMonthPayment = (month: string, record: MonthPaymentRecord) => {
+    setProfile((prev) => ({
+      ...prev,
+      payment_records: {
+        ...(prev.payment_records ?? {}),
+        [month]: record,
+      },
+    }));
+    showToast(
+      record.mode === "suggested"
+        ? `Marked ${month} as paid as suggested`
+        : `Updated payment for ${month}`
+    );
+  };
+
+  const clearMonthPayment = (month: string) => {
+    setProfile((prev) => {
+      const nextRecords = { ...(prev.payment_records ?? {}) };
+      delete nextRecords[month];
+      return { ...prev, payment_records: nextRecords };
+    });
+    showToast(`Reverted ${month} to planned schedule`);
+  };
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -434,7 +460,14 @@ export function App() {
             <ChartsSection result={result} theme={theme} />
           )}
           {result && activeTab === "annual" && <AnnualPlanView result={result} />}
-          {result && activeTab === "schedule" && <ScheduleTable result={result} />}
+          {result && activeTab === "schedule" && (
+            <ScheduleTable
+              result={result}
+              paymentRecords={profile.payment_records ?? {}}
+              onRecordPayment={recordMonthPayment}
+              onClearPayment={clearMonthPayment}
+            />
+          )}
         </div>
       </main>
 

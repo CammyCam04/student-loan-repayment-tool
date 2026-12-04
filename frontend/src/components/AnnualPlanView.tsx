@@ -40,6 +40,14 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
   const activePlan =
     yearly_plans.find((y) => y.year === selectedYear) ?? yearly_plans[0];
 
+  const formatPlanRange = (yp: typeof activePlan): string => {
+    const first = yp.start_month || yp.months[0]?.month;
+    const last = yp.end_month || yp.months[yp.months.length - 1]?.month;
+    if (!first) return `Year ${yp.year}`;
+    if (!last || first === last) return formatMonthLabel(first);
+    return `${formatMonthLabel(first)} – ${formatMonthLabel(last)}`;
+  };
+
   const principalPct =
     activePlan.total_paid > 0
       ? Math.round((activePlan.total_paid_to_principal / activePlan.total_paid) * 100)
@@ -47,11 +55,11 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
 
   return (
     <section className="card">
-      <div className="card-header">
+      <div className="card-header" style={{ flexWrap: "wrap" }}>
         <div>
           <h3 className="card-title">Visual Repayment Plan by Year</h3>
           <p className="chart-subtitle" style={{ margin: "2px 0 0" }}>
-            Select any year to inspect exact monthly per-loan payments, avalanche target shifts, and school/grace transitions.
+            Select any 12-month plan year to inspect exact monthly per-loan payments, avalanche target shifts, and school/grace transitions.
           </p>
         </div>
 
@@ -63,7 +71,7 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
               className={`year-pill ${yp.year === activePlan.year ? "active" : ""}`}
               onClick={() => setSelectedYear(yp.year)}
             >
-              {yp.year}
+              Yr {yp.year} · {formatPlanRange(yp)}
               {yp.loans_paid_off_in_year.length > 0 && (
                 <span style={{ marginLeft: 5, color: yp.year === activePlan.year ? "#6ee7b7" : "#059669" }}>
                   ★
@@ -77,7 +85,7 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
       {/* Annual KPI Strip */}
       <div className="year-summary-banner tabular">
         <div>
-          <div className="loan-metric-label">Year Start → End Balance</div>
+          <div className="loan-metric-label">Year {activePlan.year} Start → End Balance</div>
           <div style={{ fontWeight: 800, fontSize: "0.95rem" }}>
             {formatCurrency(activePlan.starting_balance, 0)} →{" "}
             <span style={{ color: activePlan.ending_balance === 0 ? "#059669" : "#2563eb" }}>
@@ -86,7 +94,7 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
           </div>
         </div>
         <div>
-          <div className="loan-metric-label">Total Paid in {activePlan.year}</div>
+          <div className="loan-metric-label">Total Paid ({formatPlanRange(activePlan)})</div>
           <div style={{ fontWeight: 800, fontSize: "0.95rem" }}>
             {formatCurrency(activePlan.total_paid)}
           </div>
@@ -110,7 +118,7 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
           </div>
         </div>
         <div>
-          <div className="loan-metric-label">Loans Paid Off in {activePlan.year}</div>
+          <div className="loan-metric-label">Loans Paid Off in Year {activePlan.year}</div>
           <div style={{ fontWeight: 700, fontSize: "0.85rem" }}>
             {activePlan.loans_paid_off_in_year.length > 0 ? (
               <span style={{ color: "#059669", display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -156,7 +164,17 @@ export const AnnualPlanView: React.FC<AnnualPlanViewProps> = ({ result }) => {
             >
               <div className="month-card-header">
                 <div>
-                  <div className="month-card-title">{formatMonthLabel(snap.month)}</div>
+                  <div className="month-card-title">
+                    {formatMonthLabel(snap.month)}
+                    {snap.payment_status && snap.payment_status !== "planned" && (
+                      <span
+                        className="badge badge-sub"
+                        style={{ marginLeft: 6, verticalAlign: "middle" }}
+                      >
+                        Paid
+                      </span>
+                    )}
+                  </div>
                   <div style={{ fontSize: "0.72rem", color: "#64748b" }}>
                     Month #{snap.month_index}
                   </div>

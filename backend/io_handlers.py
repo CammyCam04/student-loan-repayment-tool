@@ -8,7 +8,7 @@ import json
 import uuid
 from datetime import date
 
-from backend.models import LoanInput, LoanProfile, PlanConfig, SimulationResult
+from backend.models import LoanInput, LoanProfile, MonthPaymentRecord, PlanConfig, SimulationResult
 
 
 def export_profile_json(profile: LoanProfile) -> str:
@@ -55,7 +55,7 @@ def export_profile_txt(profile: LoanProfile) -> str:
         f"INTEREST_ACCRUAL_MODE={cfg.interest_accrual_mode}",
         f"AUTOPAY_ENABLED={'true' if cfg.autopay_enabled else 'false'}",
         "",
-        "# Loans: name | loan_type (subsidized/unsubsidized) | principal | apr | minimum_payment | accrued_interest | status_mode | custom_deferment_months | current_daily_interest | disbursement_date | auto_accrued_to_today",
+        "# Loans: name | loan_type (subsidized/unsubsidized) | principal | apr | minimum_payment | accrued_interest | status_mode | custom_deferment_months | current_daily_interest | disbursement_date | auto_accrued_to_today | loan_id",
     ]
     for loan in profile.loans:
         safe_name = loan.name.replace("|", "/")
@@ -66,8 +66,18 @@ def export_profile_txt(profile: LoanProfile) -> str:
             f"{safe_name} | {loan.loan_type} | {loan.principal:.2f} | {loan.apr:.3f} | "
             f"{loan.minimum_payment:.2f} | {loan.accrued_interest:.2f} | "
             f"{loan.status_mode} | {loan.custom_deferment_months} | "
-            f"{daily_str} | {disb_str} | {auto_str}"
+            f"{daily_str} | {disb_str} | {auto_str} | {loan.id}"
         )
+    if profile.payment_records:
+        lines.append("")
+        lines.append("# Recorded Payments: PAYMENT=YYYY-MM | mode | total_paid | loan_id=amount;...")
+        for ym in sorted(profile.payment_records.keys()):
+            rec = profile.payment_records[ym]
+            total_str = f"{rec.total_paid:.2f}" if rec.total_paid is not None else ""
+            loan_str = ";".join(
+                f"{lid}={amt:.2f}" for lid, amt in sorted(rec.loan_payments.items())
+            )
+            lines.append(f"PAYMENT={ym} | {rec.mode} | {total_str} | {loan_str}")
     return "\n".join(lines) + "\n"
 
 
@@ -85,10 +95,32 @@ def import_profile_txt(raw_text: str) -> LoanProfile:
         "autopay_enabled": False,
     }
     loans: list[LoanInput] = []
+    payment_records: dict[str, MonthPaymentRecord] = {}
 
     for raw_line in raw_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
+            continue
+
+        if line.upper().startswith("PAYMENT="):
+            payload = line.split("=", 1)[1].strip()
+            parts = [p.strip() for p in payload.split("|")]
+            if parts and parts[0]:
+                ym = parts[0]
+                mode = parts[1] if len(parts) > 1 and parts[1] in ("suggested", "custom_total", "custom_per_loan") else "suggested"
+                total_paid = float(parts[2]) if len(parts) > 2 and parts[2] else None
+                loan_payments: dict[str, float] = {}
+                if len(parts) > 3 and parts[3]:
+                    for pair in parts[3].split(";"):
+                        if "=" in pair:
+                            lid, amt = pair.split("=", 1)
+                            if lid.strip():
+                                loan_payments[lid.strip()] = float(amt.strip())
+                payment_records[ym] = MonthPaymentRecord(
+                    mode=mode,  # type: ignore[arg-type]
+                    total_paid=total_paid,
+                    loan_payments=loan_payments,
+                )
             continue
 
         if "=" in line and "|" not in line and "," not in line:
@@ -162,10 +194,15 @@ def import_profile_txt(raw_text: str) -> LoanProfile:
         auto_accrued = (
             parts[10].lower() in ("true", "1", "yes") if len(parts) > 10 and parts[10] else False
         )
+        loan_id = (
+            parts[11]
+            if len(parts) > 11 and parts[11]
+            else f"loan-{len(loans) + 1}-{uuid.uuid4().hex[:6]}"
+        )
 
         loans.append(
             LoanInput(
-                id=f"loan-{len(loans) + 1}-{uuid.uuid4().hex[:6]}",
+                id=loan_id,
                 name=name,
                 loan_type=loan_type,  # type: ignore[arg-type]
                 principal=principal,
@@ -184,7 +221,7 @@ def import_profile_txt(raw_text: str) -> LoanProfile:
         raise ValueError("No valid loan entries found in TXT file.")
 
     config = PlanConfig.model_validate(cfg_dict)
-    return LoanProfile(config=config, loans=loans)
+    return LoanProfile(config=config, loans=loans, payment_records=payment_records)
 
 
 def export_repayment_report_txt(result: SimulationResult) -> str:
@@ -241,8 +278,13 @@ def export_repayment_report_txt(result: SimulationResult) -> str:
     lines.append("--- ANNUAL REPAYMENT OVERVIEW ---")
     for yp in result.yearly_plans:
         paid_off_str = ", ".join(yp.loans_paid_off_in_year) if yp.loans_paid_off_in_year else "None"
+        span = (
+            f" ({yp.start_month})"
+            if yp.start_month == yp.end_month
+            else f" ({yp.start_month} to {yp.end_month})"
+        ) if yp.start_month else ""
         lines.append(
-            f"Year {yp.year}: Paid ${yp.total_paid:,.2f} "
+            f"Year {yp.year}{span}: Paid ${yp.total_paid:,.2f} "
             f"(Principal ${yp.total_paid_to_principal:,.2f} | Interest ${yp.total_paid_to_interest:,.2f}) | "
             f"End Balance: ${yp.ending_balance:,.2f} | Paid Off: {paid_off_str}"
         )
@@ -251,8 +293,13 @@ def export_repayment_report_txt(result: SimulationResult) -> str:
     lines.append("--- MONTH-BY-MONTH PAYMENT ALLOCATION ---")
     for snap in result.avalanche_schedule:
         target_info = f"Target: {snap.active_target_loan_name}" if snap.active_target_loan_name else "Minimums/Final"
+        paid_tag = ""
+        if snap.payment_status == "paid_suggested":
+            paid_tag = " [PAID AS SUGGESTED]"
+        elif snap.payment_status == "paid_custom":
+            paid_tag = " [PAID CUSTOM]"
         lines.append(
-            f"\n[{snap.month}] Total Payment: ${snap.total_payment:,.2f} | "
+            f"\n[{snap.month}]{paid_tag} Total Payment: ${snap.total_payment:,.2f} | "
             f"Interest: ${snap.total_interest_accrued:,.2f} | "
             f"End Balance: ${snap.total_ending_balance:,.2f} | {target_info}"
         )

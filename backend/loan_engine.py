@@ -13,7 +13,9 @@ from backend.models import (
     LoanInput,
     LoanMonthDetail,
     LoanPayoffSummary,
+    MonthPaymentRecord,
     MonthSnapshot,
+    PaymentStatus,
     PlanConfig,
     SimulationResult,
     YearlyPlanSummary,
@@ -311,6 +313,47 @@ def _allocate_payments(
     return payments, minimums, extras, 0.0, target_loan_id
 
 
+def _apply_explicit_payments(
+    states: list[_LoanState],
+    statuses: dict[str, EffectiveStatus],
+    loan_payments: dict[str, float],
+    curr_ym: str = "",
+    autopay_enabled: bool = False,
+) -> tuple[dict[str, float], dict[str, float], dict[str, float], float, str | None]:
+    """Apply explicit per-loan payment amounts recorded by the user for a month."""
+    minimums: dict[str, float] = {}
+    payments: dict[str, float] = {}
+    extras: dict[str, float] = {}
+
+    for st in states:
+        lid = st.spec.id
+        status = statuses[lid]
+        payoff = _round_cents(st.principal + st.accrued_interest)
+        if status == "repayment" and payoff > 0:
+            minimums[lid] = min(_round_cents(st.spec.minimum_payment), payoff)
+        else:
+            minimums[lid] = 0.0
+
+        desired = _round_cents(max(0.0, float(loan_payments.get(lid, 0.0))))
+        payments[lid] = _round_cents(min(desired, payoff))
+        extras[lid] = _round_cents(max(0.0, payments[lid] - minimums[lid]))
+
+    total_min_due = _round_cents(sum(minimums.values()))
+    total_paid = _round_cents(sum(payments.values()))
+    shortfall = _round_cents(max(0.0, total_min_due - total_paid))
+
+    extra_candidates = [st for st in states if extras[st.spec.id] > 0]
+    if extra_candidates:
+        extra_candidates.sort(
+            key=lambda s: _avalanche_sort_key(s, statuses[s.spec.id], curr_ym, autopay_enabled)
+        )
+        target_loan_id: str | None = extra_candidates[0].spec.id
+    else:
+        target_loan_id = None
+
+    return payments, minimums, extras, shortfall, target_loan_id
+
+
 def _resolve_initial_loans(loans: list[LoanInput], config: PlanConfig) -> list[LoanInput]:
     """Resolve auto-computed unpaid accrued interest to today where enabled."""
     resolved: list[LoanInput] = []
@@ -327,6 +370,7 @@ def _run_simulation(
     loans: list[LoanInput],
     config: PlanConfig,
     strategy: Literal["avalanche", "minimum_only"],
+    payment_records: dict[str, MonthPaymentRecord] | None = None,
 ) -> tuple[list[MonthSnapshot], list[_LoanState], bool]:
     """Run month-by-month simulation for either avalanche or minimum-only baseline."""
     states = [
@@ -423,10 +467,41 @@ def _run_simulation(
                 sub_covered_map[lid] = 0.0
                 daily_dollars_map[lid] = 0.0
 
-        # 3. Allocate payments
-        payments, minimums, extras, shortfall, target_loan_id = _allocate_payments(
-            states, statuses, config.monthly_budget, strategy, curr_ym, config.autopay_enabled
+        # 3. Allocate payments (applying user-recorded actuals if present for this month)
+        record = (
+            payment_records.get(curr_ym)
+            if (strategy == "avalanche" and payment_records)
+            else None
         )
+        payment_status: PaymentStatus = "planned"
+        if record is not None:
+            if record.mode == "custom_total":
+                payment_status = "paid_custom"
+                actual_budget = (
+                    record.total_paid if record.total_paid is not None else config.monthly_budget
+                )
+                payments, minimums, extras, shortfall, target_loan_id = _allocate_payments(
+                    states, statuses, actual_budget, "avalanche", curr_ym, config.autopay_enabled
+                )
+            elif record.mode == "suggested" and not record.loan_payments:
+                payment_status = "paid_suggested"
+                payments, minimums, extras, shortfall, target_loan_id = _allocate_payments(
+                    states,
+                    statuses,
+                    config.monthly_budget,
+                    "avalanche",
+                    curr_ym,
+                    config.autopay_enabled,
+                )
+            else:
+                payment_status = "paid_suggested" if record.mode == "suggested" else "paid_custom"
+                payments, minimums, extras, shortfall, target_loan_id = _apply_explicit_payments(
+                    states, statuses, record.loan_payments, curr_ym, config.autopay_enabled
+                )
+        else:
+            payments, minimums, extras, shortfall, target_loan_id = _allocate_payments(
+                states, statuses, config.monthly_budget, strategy, curr_ym, config.autopay_enabled
+            )
 
         # 4. Apply payments and record details
         loan_details: list[LoanMonthDetail] = []
@@ -554,6 +629,7 @@ def _run_simulation(
                 budget_shortfall=shortfall,
                 active_target_loan_id=target_loan_id,
                 active_target_loan_name=target_loan_name,
+                payment_status=payment_status,
                 loans=loan_details,
             )
         )
@@ -566,17 +642,14 @@ def _run_simulation(
 
 
 def _build_yearly_plans(schedule: list[MonthSnapshot]) -> list[YearlyPlanSummary]:
-    """Group monthly snapshots into calendar-year summaries."""
+    """Group monthly snapshots into 12-month plan-year summaries relative to plan start."""
     if not schedule:
         return []
 
-    by_year: dict[int, list[MonthSnapshot]] = {}
-    for snap in schedule:
-        by_year.setdefault(snap.year, []).append(snap)
-
     yearly: list[YearlyPlanSummary] = []
-    for year in sorted(by_year.keys()):
-        months = by_year[year]
+    for idx in range(0, len(schedule), 12):
+        months = schedule[idx : idx + 12]
+        plan_year = (idx // 12) + 1
         paid_off_names: list[str] = []
         for snap in months:
             for ld in snap.loans:
@@ -585,7 +658,9 @@ def _build_yearly_plans(schedule: list[MonthSnapshot]) -> list[YearlyPlanSummary
 
         yearly.append(
             YearlyPlanSummary(
-                year=year,
+                year=plan_year,
+                start_month=months[0].month,
+                end_month=months[-1].month,
                 months_in_year=len(months),
                 starting_balance=months[0].total_starting_balance,
                 ending_balance=months[-1].total_ending_balance,
@@ -602,10 +677,16 @@ def _build_yearly_plans(schedule: list[MonthSnapshot]) -> list[YearlyPlanSummary
     return yearly
 
 
-def simulate_repayment(loans: list[LoanInput], config: PlanConfig) -> SimulationResult:
+def simulate_repayment(
+    loans: list[LoanInput],
+    config: PlanConfig,
+    payment_records: dict[str, MonthPaymentRecord] | None = None,
+) -> SimulationResult:
     """Simulate Debt Avalanche repayment and compare against Minimum-Only baseline."""
     resolved_loans = _resolve_initial_loans(loans, config)
-    avalanche_schedule, av_states, av_paid_off = _run_simulation(resolved_loans, config, "avalanche")
+    avalanche_schedule, av_states, av_paid_off = _run_simulation(
+        resolved_loans, config, "avalanche", payment_records
+    )
     baseline_schedule, base_states, base_paid_off = _run_simulation(
         resolved_loans, config, "minimum_only"
     )
@@ -621,8 +702,20 @@ def simulate_repayment(loans: list[LoanInput], config: PlanConfig) -> Simulation
     else:
         weighted_apr = 0.0
 
-    current_min_due = avalanche_schedule[0].total_minimum_due if avalanche_schedule else 0.0
-    first_extra = avalanche_schedule[0].total_extra_payment if avalanche_schedule else 0.0
+    confirmed_snaps = [s for s in avalanche_schedule if s.payment_status != "planned"]
+    confirmed_months_count = len(confirmed_snaps)
+    remaining_debt_after_confirmed = (
+        confirmed_snaps[-1].total_ending_balance if confirmed_snaps else None
+    )
+
+    first_unpaid_idx = next(
+        (i for i, s in enumerate(avalanche_schedule) if s.payment_status == "planned"),
+        len(avalanche_schedule) - 1 if avalanche_schedule else 0,
+    )
+    active_snap = avalanche_schedule[first_unpaid_idx] if avalanche_schedule else None
+
+    current_min_due = active_snap.total_minimum_due if active_snap else 0.0
+    first_extra = active_snap.total_extra_payment if active_snap else 0.0
 
     peak_min_due = 0.0
     peak_min_month: str | None = None
@@ -633,7 +726,7 @@ def simulate_repayment(loans: list[LoanInput], config: PlanConfig) -> Simulation
         if snap.total_minimum_due > peak_min_due:
             peak_min_due = snap.total_minimum_due
             peak_min_month = snap.month
-        if snap.budget_shortfall > 0:
+        if snap.budget_shortfall > 0 and snap.payment_status == "planned":
             if first_shortfall_month is None:
                 first_shortfall_month = snap.month
             if snap.budget_shortfall > max_shortfall:
@@ -660,13 +753,11 @@ def simulate_repayment(loans: list[LoanInput], config: PlanConfig) -> Simulation
         interest_saved = 0.0
         months_saved = 0
 
-    first_target_name = (
-        avalanche_schedule[0].active_target_loan_name if avalanche_schedule else None
-    )
+    first_target_name = active_snap.active_target_loan_name if active_snap else None
     first_target_apr: float | None = None
-    if avalanche_schedule and avalanche_schedule[0].active_target_loan_id:
-        tid = avalanche_schedule[0].active_target_loan_id
-        for ld in avalanche_schedule[0].loans:
+    if active_snap and active_snap.active_target_loan_id:
+        tid = active_snap.active_target_loan_id
+        for ld in active_snap.loans:
             if ld.loan_id == tid:
                 first_target_apr = ld.stated_apr
                 break
@@ -709,11 +800,9 @@ def simulate_repayment(loans: list[LoanInput], config: PlanConfig) -> Simulation
             )
         )
 
-    current_total_daily = (
-        avalanche_schedule[0].total_daily_interest if avalanche_schedule else 0.0
-    )
+    current_total_daily = active_snap.total_daily_interest if active_snap else 0.0
     if avalanche_schedule:
-        yr1_idx = min(11, len(avalanche_schedule) - 1)
+        yr1_idx = min(first_unpaid_idx + 11, len(avalanche_schedule) - 1)
         year1_ending_daily = avalanche_schedule[yr1_idx].total_daily_interest
     else:
         year1_ending_daily = 0.0
@@ -748,6 +837,8 @@ def simulate_repayment(loans: list[LoanInput], config: PlanConfig) -> Simulation
         year1_ending_daily_interest=year1_ending_daily,
         first_avalanche_target_name=first_target_name,
         first_avalanche_target_apr=first_target_apr,
+        confirmed_months_count=confirmed_months_count,
+        remaining_debt_after_confirmed=remaining_debt_after_confirmed,
     )
 
     yearly_plans = _build_yearly_plans(avalanche_schedule)

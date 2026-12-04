@@ -150,7 +150,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     @app.post("/api/simulate", response_model=SimulationResult)
     def simulate(profile: LoanProfile) -> SimulationResult:
         """Run Debt Avalanche simulation and return KPIs, yearly plans, and schedules."""
-        return simulate_repayment(profile.loans, profile.config)
+        return simulate_repayment(profile.loans, profile.config, profile.payment_records)
 
     @app.post("/api/calculate-accrued-interest", response_model=AccruedPreviewResponse)
     def calculate_accrued_interest(req: AccruedPreviewRequest) -> AccruedPreviewResponse:
@@ -202,7 +202,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
 
     @app.post("/api/export/report-txt", response_model=ExportResponse)
     def export_report(profile: LoanProfile) -> ExportResponse:
-        result = simulate_repayment(profile.loans, profile.config)
+        result = simulate_repayment(profile.loans, profile.config, profile.payment_records)
         return ExportResponse(
             filename="debt_avalanche_repayment_plan.txt",
             content=export_repayment_report_txt(result),
@@ -210,7 +210,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
 
     @app.post("/api/export/report-txt/raw", response_class=PlainTextResponse)
     def export_report_raw(profile: LoanProfile) -> str:
-        result = simulate_repayment(profile.loans, profile.config)
+        result = simulate_repayment(profile.loans, profile.config, profile.payment_records)
         return export_repayment_report_txt(result)
 
     if frontend_dist and frontend_dist.exists():
